@@ -229,7 +229,7 @@ function initHeroFX() {
 // and prevents double-submits.
 (function () {
   // Turnstile site key (public). The matching secret lives only in Cloudflare.
-  var TURNSTILE_SITEKEY = '__TURNSTILE_SITEKEY__';
+  var TURNSTILE_SITEKEY = '0x4AAAAAAGY1vQrCep6rjlTK';
   var widgets = []; // { form, id }
 
   function tokenFor(form) {
