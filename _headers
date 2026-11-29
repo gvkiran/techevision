@@ -1,4 +1,4 @@
-# Cloudflare Pages headers (same as vercel.json, plus noindex on the *.pages.dev test address)
+# Cloudflare headers (same as vercel.json, plus noindex on the *.workers.dev test address)
 /*
   Strict-Transport-Security: max-age=63072000; includeSubDomains; preload
   X-Content-Type-Options: nosniff
@@ -9,6 +9,6 @@
 /sitemap.xml
   X-Robots-Tag: noindex
 
-# Keep the test copy out of Google so it never competes with techevision.com
-https://:project.pages.dev/*
+# Keep the test address out of Google so it never competes with techevision.com
+https://:worker.:subdomain.workers.dev/*
   X-Robots-Tag: noindex

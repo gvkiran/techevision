@@ -76,20 +76,27 @@ a per-visitor rate limit. Blocked submissions log `[contact] blocked: <reason>` 
   verified in the Vercel dashboard (Project → Settings → Domains), with GoDaddy DNS pointing
   to Vercel. (The old GitHub Pages `CNAME` file was removed on purpose — Vercel doesn't use it.)
 
-## Cloudflare Pages (moving off Vercel)
+## Cloudflare Workers (moving off Vercel)
 
-The Cloudflare Pages setup now lives on `main`, so the same commit builds on both hosts
-during the cutover. Which one visitors reach is decided only by DNS for `techevision.com`.
-Once DNS points at Cloudflare and the site is confirmed working, the Vercel project can be
-paused and `api/`, `vercel.json` and `.vercelignore` deleted.
+The site runs on **Cloudflare Workers with static assets** (Cloudflare's current platform; Pages is
+no longer used). Which host visitors reach is decided only by DNS for `techevision.com`. Once DNS
+points at Cloudflare and the site is confirmed working, the Vercel project can be deleted along
+with `api/`, `vercel.json` and `.vercelignore`.
 
 | Cloudflare setting | Value |
 |---|---|
-| Production branch | `main` |
-| Build command | `sh cloudflare-build.sh` |
-| Build output directory | `dist` |
-| Variables | `SMTP_USER` = contact@techevision.com, `SMTP_PASS` = Zoho app password (Secret) |
+| Worker name | `techevision-site` (Workers Builds, connected to this repo) |
+| Build / deploy | Deploy command `npx wrangler deploy` (it runs `cloudflare-build.sh` first, see `wrangler.jsonc`) |
+| Variables | `SMTP_USER` = contact@techevision.com (in `wrangler.jsonc`) |
+| Secrets | `SMTP_PASS` = Zoho app password, `TURNSTILE_SECRET` = Turnstile secret key |
+| Custom domains | `techevision.com`, `www.techevision.com` (www redirects to techevision.com) |
 
-- `functions/api/contact.js`: the Cloudflare version of the form handler (same spam rules; sends via Zoho SMTP over port 465).
-- `_headers` / `_redirects`: the Cloudflare equivalents of `vercel.json`. The `*.pages.dev` test address is `noindex`, so Google ignores it.
-- Form emails sent from the test address have subjects starting with `[Cloudflare TEST]`.
+- `wrangler.jsonc`: Worker settings. Static files come from `dist/`; the script runs only for `/api/*`.
+- `cloudflare-build.sh`: copies only public files into `dist/`, so README, package files and code are never published.
+- `src/worker.js`: the form handler: origin check, honeypot, 3 s–24 h timestamp, Cloudflare Turnstile,
+  rate limit (Workers Rate Limiting binding), own-domain sender block; sends via Zoho SMTP on port 465.
+- Turnstile site key (public) is `TURNSTILE_SITEKEY` in `js/main.js`; the widget's hostnames must include
+  `techevision.com` and the `*.workers.dev` test address.
+- `_headers` / `_redirects`: the Cloudflare equivalents of `vercel.json`. The `*.workers.dev` address is `noindex`.
+- Form emails sent from the `*.workers.dev` test address have subjects starting with `[Cloudflare TEST]`.
+- Local testing: `npm install`, put test values in `.dev.vars` (git-ignored), then `npx wrangler dev`.

@@ -225,24 +225,72 @@ function initHeroFX() {
 }
 
 // Website forms (contact + job application) → /api/contact
-// Stamps the load time (spam check) and prevents double-submits.
+// Stamps the load time (spam check), runs the Cloudflare Turnstile human check,
+// and prevents double-submits.
 (function () {
+  // Turnstile site key (public). The matching secret lives only in Cloudflare.
+  var TURNSTILE_SITEKEY = '__TURNSTILE_SITEKEY__';
+  var widgets = []; // { form, id }
+
+  function tokenFor(form) {
+    var w = widgets.filter(function (x) { return x.form === form; })[0];
+    if (!w || !window.turnstile) return '';
+    try { return window.turnstile.getResponse(w.id) || ''; } catch (e) { return ''; }
+  }
+
+  function renderWidget(box) {
+    if (box.getAttribute('data-rendered') || !window.turnstile) return;
+    box.setAttribute('data-rendered', '1');
+    var form = box.closest('form');
+    var id = window.turnstile.render(box, {
+      sitekey: TURNSTILE_SITEKEY,
+      action: box.getAttribute('data-action') || 'contact',
+      callback: function () { var n = form.querySelector('[data-ts-wait]'); if (n) n.hidden = true; }
+    });
+    widgets.push({ form: form, id: id });
+  }
+
+  // Render each widget once it's on screen (the job form lives in a pop-up).
+  window.tvTurnstileReady = function () {
+    var boxes = document.querySelectorAll('.cf-turnstile[data-action]');
+    if (!('IntersectionObserver' in window)) { boxes.forEach(renderWidget); return; }
+    var io = new IntersectionObserver(function (entries) {
+      entries.forEach(function (e) { if (e.isIntersecting) { renderWidget(e.target); io.unobserve(e.target); } });
+    });
+    boxes.forEach(function (b) { io.observe(b); });
+  };
+
   function setup() {
     var forms = document.querySelectorAll('form[data-tv-form]');
+    if (!forms.length) return;
+    if (document.querySelector('.cf-turnstile[data-action]')) {
+      var s = document.createElement('script');
+      s.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit&onload=tvTurnstileReady';
+      s.async = true; s.defer = true;
+      document.head.appendChild(s);
+    }
     forms.forEach(function (form) {
       var ts = form.querySelector('input[name="_ts"]');
       if (ts) ts.value = String(Date.now());
-      form.addEventListener('submit', function () {
+      form.addEventListener('submit', function (e) {
+        // Wait for the human check to finish before sending.
+        if (form.querySelector('.cf-turnstile[data-action]') && !tokenFor(form)) {
+          e.preventDefault();
+          var n = form.querySelector('[data-ts-wait]'); if (n) n.hidden = false;
+          return;
+        }
         var btn = form.querySelector('button[type="submit"]');
         if (btn) { btn.disabled = true; btn.setAttribute('data-label', btn.textContent); btn.textContent = 'Sending…'; }
       });
     });
-    // If the visitor comes back with the Back button, re-enable the button.
-    window.addEventListener('pageshow', function () {
+    // If the visitor comes back with the Back button, re-enable the button and get a fresh
+    // human-check token (each token can only be used once).
+    window.addEventListener('pageshow', function (ev) {
       forms.forEach(function (form) {
         var btn = form.querySelector('button[type="submit"]');
         if (btn && btn.disabled) { btn.disabled = false; btn.textContent = btn.getAttribute('data-label') || btn.textContent; }
       });
+      if (ev.persisted && window.turnstile) widgets.forEach(function (w) { try { window.turnstile.reset(w.id); } catch (e) {} });
     });
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', setup);

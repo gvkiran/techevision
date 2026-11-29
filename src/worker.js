@@ -1,21 +1,27 @@
-// Cloudflare Pages version of the form handler (same rules as api/contact.js, which Vercel uses).
-// Receives the Contact / Job-application form POST, checks it, and emails it to
-// contact@techevision.com through Zoho SMTP, signed in as contact@ (so SPF/DKIM/DMARC pass).
+// TecheVision website on Cloudflare Workers (static assets + this script).
+//
+// The pages, CSS, JS and images are served straight from dist/ (built by cloudflare-build.sh).
+// This script only runs for /api/* and handles the Contact and Job-application forms: it checks
+// the submission, verifies Cloudflare Turnstile, and emails it to contact@techevision.com through
+// Zoho SMTP, signed in as contact@ (so SPF/DKIM/DMARC pass).
 //
 // Cloudflare doesn't run nodemailer, so this file talks SMTP directly over a TLS socket
 // (cloudflare:sockets). Port 465 is allowed; only port 25 is blocked on Cloudflare.
 //
-// Cloudflare environment variables (Pages project → Settings → Variables and Secrets):
-//   SMTP_USER  = contact@techevision.com
-//   SMTP_PASS  = Zoho app-specific password for that mailbox (type: Secret)
+// Settings (Workers & Pages → techevision-site → Settings → Variables and Secrets):
+//   SMTP_USER        = contact@techevision.com (plain variable, set in wrangler.jsonc)
+//   SMTP_PASS        = Zoho app-specific password for that mailbox (type: Secret)
+//   TURNSTILE_SECRET = Cloudflare Turnstile secret key (type: Secret). Without it the forms refuse to send.
 // Optional:
 //   SMTP_HOST  = smtppro.zoho.com (default)     SMTP_PORT = 465 (default, SSL)
 //   MAIL_TO    = where submissions go (default: SMTP_USER)
+// Binding: FORM_RATE_LIMITER (Workers Rate Limiting, configured in wrangler.jsonc).
 
 import { connect } from 'cloudflare:sockets';
 
 const FORMS = {
   contact: {
+    action: 'contact',
     subject: (f) => 'New contact from techevision.com' + (f.subject_line ? ': ' + f.subject_line : ''),
     required: ['email'],
     fields: [
@@ -26,6 +32,7 @@ const FORMS = {
     ],
   },
   application: {
+    action: 'application',
     subject: (f) => 'New job application' + (f.role ? ': ' + f.role : '') + (f.name ? ' (' + f.name + ')' : ''),
     required: ['name', 'phone', 'email', 'visa_type', 'sponsorship_required'],
     fields: [
@@ -49,9 +56,20 @@ function drop(reason) { console.log('[contact] blocked: ' + reason); }
 
 const EMAIL_RE = /^[^\s@<>()",;:]+@[^\s@<>()",;:]+\.[^\s@<>()",;:]{2,}$/;
 
-// Best-effort per-instance rate limit: 5 submissions per IP per 10 minutes.
+// Rate limits, both keyed by visitor IP:
+//  - Cloudflare's Rate Limiting binding: at most 3 submissions a minute, enforced across Cloudflare's network.
+//  - Per-instance backstop: at most 5 submissions per 10 minutes.
+async function rateLimited(env, ip) {
+  if (env.FORM_RATE_LIMITER) {
+    try {
+      const { success } = await env.FORM_RATE_LIMITER.limit({ key: ip });
+      if (!success) return true;
+    } catch (e) { /* if the limiter is unavailable, fall back to the local window */ }
+  }
+  return localRateLimited(ip);
+}
 const hits = new Map();
-function rateLimited(ip) {
+function localRateLimited(ip) {
   const now = Date.now(), win = 10 * 60 * 1000;
   const list = (hits.get(ip) || []).filter((t) => now - t < win);
   list.push(now);
@@ -65,17 +83,26 @@ function esc(s) {
 }
 function oneLine(s) { return String(s).replace(/[\r\n\t]+/g, ' ').trim(); }
 
+const SECURITY_HEADERS = {
+  'Strict-Transport-Security': 'max-age=63072000; includeSubDomains; preload',
+  'X-Content-Type-Options': 'nosniff',
+  'X-Frame-Options': 'SAMEORIGIN',
+  'Referrer-Policy': 'strict-origin-when-cross-origin',
+  'Permissions-Policy': 'geolocation=(), microphone=(), camera=()',
+  'Cache-Control': 'no-store',
+};
+
 function page(status, title, msg) {
   const html = '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />'
     + '<meta name="robots" content="noindex" /><title>' + esc(title) + ' | TecheVision</title><link rel="stylesheet" href="/css/styles.css" /></head>'
     + '<body><section class="section"><div class="container" style="max-width:640px;text-align:center;padding:80px 20px">'
     + '<h1>' + esc(title) + '</h1><p>' + msg + '</p>'
     + '<p><a class="btn btn--primary" href="javascript:history.back()">Go back</a></p></div></section></body></html>';
-  return new Response(html, { status, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' } });
+  return new Response(html, { status, headers: { 'Content-Type': 'text/html; charset=utf-8', ...SECURITY_HEADERS } });
 }
 
 function redirect(request, path) {
-  return new Response(null, { status: 303, headers: { Location: new URL(path, request.url).toString(), 'Cache-Control': 'no-store' } });
+  return new Response(null, { status: 303, headers: { Location: new URL(path, request.url).toString(), ...SECURITY_HEADERS } });
 }
 
 // ---------- Email building ----------
@@ -175,11 +202,40 @@ async function smtpSend({ host, port, secure, user, pass, from, to, message }) {
   }
 }
 
+// ---------- Cloudflare Turnstile (human check) ----------
+// The token must be valid, unused, issued for this form, and solved on the page this
+// request came from (techevision.com, or the *.workers.dev test address).
+
+async function verifyTurnstile(env, token, ip, expectedAction, expectedHost) {
+  if (!env.TURNSTILE_SECRET) return { ok: false, reason: 'turnstile-not-configured' };
+  if (typeof token !== 'string' || token.length === 0 || token.length > 2048) return { ok: false, reason: 'turnstile-missing' };
+  // TURNSTILE_VERIFY_URL is only for local tests and is ignored unless it points at this machine.
+  let verifyUrl = 'https://challenges.cloudflare.com/turnstile/v0/siteverify';
+  try { const t = new URL(env.TURNSTILE_VERIFY_URL || ''); if (['localhost', '127.0.0.1'].includes(t.hostname)) verifyUrl = t.toString(); } catch (e) {}
+  let result;
+  try {
+    const r = await fetch(verifyUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      signal: AbortSignal.timeout(10000),
+      body: new URLSearchParams({ secret: env.TURNSTILE_SECRET, response: token, remoteip: ip }),
+    });
+    if (!r.ok) throw new Error('siteverify ' + r.status);
+    result = await r.json();
+  } catch (e) {
+    return { ok: false, reason: 'turnstile-unreachable' };
+  }
+  if (!result.success) return { ok: false, reason: 'turnstile-failed:' + (result['error-codes'] || []).join('+') };
+  if (result.action !== expectedAction) return { ok: false, reason: 'turnstile-wrong-action' };
+  if (String(result.hostname || '').toLowerCase() !== expectedHost.split(':')[0]) return { ok: false, reason: 'turnstile-wrong-hostname' };
+  return { ok: true };
+}
+
 // ---------- Request handler ----------
 
-export async function onRequest({ request, env }) {
+async function handleForm(request, env) {
   if (request.method !== 'POST') {
-    return new Response('Method Not Allowed', { status: 405, headers: { Allow: 'POST' } });
+    return new Response('Method Not Allowed', { status: 405, headers: { Allow: 'POST', ...SECURITY_HEADERS } });
   }
 
   // Only accept posts coming from this site's own pages (same rule as the Vercel version).
@@ -215,12 +271,21 @@ export async function onRequest({ request, env }) {
     return page(400, 'Message not sent', 'This page has been open a long time. Please reload it and send your message again.');
   }
 
-  if (rateLimited(ip)) {
+  const type = FORMS[f.form_type] ? f.form_type : 'contact';
+  const def = FORMS[type];
+
+  // Cloudflare Turnstile: the browser must have passed the human check on this page.
+  const ts = await verifyTurnstile(env, f['cf-turnstile-response'], ip, def.action, host);
+  if (!ts.ok) {
+    drop(ts.reason);
+    if (ts.reason === 'turnstile-not-configured') console.error('[contact] TURNSTILE_SECRET is not set');
+    return page(400, 'Message not sent', 'We couldn\'t confirm the security check. Please go back, wait for the check under the form to finish, and send again &mdash; or email us directly at <a href="mailto:contact@techevision.com">contact@techevision.com</a>.');
+  }
+
+  if (await rateLimited(env, ip)) {
     return page(429, 'Too many submissions', 'Please wait a few minutes and try again, or email us at <a href="mailto:contact@techevision.com">contact@techevision.com</a>.');
   }
 
-  const type = FORMS[f.form_type] ? f.form_type : 'contact';
-  const def = FORMS[type];
   const data = {};
   for (const [key, , max] of def.fields) {
     let v = typeof f[key] === 'string' ? f[key].trim() : '';
@@ -252,7 +317,7 @@ export async function onRequest({ request, env }) {
   const text = def.fields.filter(([key]) => data[key]).map(([key, label]) => label + ': ' + data[key]).join('\n');
   const meta = 'Submitted ' + new Date().toUTCString() + ' from ' + (host || 'techevision.com');
   // Mark mail from the Cloudflare test address so it's easy to tell apart from real enquiries.
-  const testTag = host.endsWith('.pages.dev') || host.startsWith('localhost') ? '[Cloudflare TEST] ' : '';
+  const testTag = host.endsWith('.workers.dev') || host.startsWith('localhost') ? '[Cloudflare TEST] ' : '';
 
   const port = Number(env.SMTP_PORT || 465);
   try {
@@ -280,3 +345,14 @@ export async function onRequest({ request, env }) {
 
   return redirect(request, back);
 }
+
+// ---------- Worker entry point ----------
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    if (url.pathname === '/api/contact') return handleForm(request, env);
+    // Anything else under /api/ is not an endpoint: let the static site answer (404 page).
+    return env.ASSETS.fetch(request);
+  },
+};

@@ -1,2 +1,21 @@
-# Cloudflare Pages redirects (same as vercel.json)
-/careers  /jobs  301
+# Cloudflare redirects (same as vercel.json: permanent 308s)
+/careers /jobs 308
+
+# Clean URLs: /page.html -> /page
+/admin.html /admin 308
+/clients.html /clients 308
+/cloud-computing-services.html /cloud-computing-services 308
+/contact.html /contact 308
+/data-analytics-services.html /data-analytics-services 308
+/data-engineering-services.html /data-engineering-services 308
+/faqs.html /faqs 308
+/index.html / 308
+/java-development-services.html /java-development-services 308
+/jobs.html /jobs 308
+/learn.html /learn 308
+/privacy.html /privacy 308
+/python-development-services.html /python-development-services 308
+/qa-testing-services.html /qa-testing-services 308
+/services.html /services 308
+/thanks.html /thanks 308
+/training-and-placement.html /training-and-placement 308
