@@ -354,7 +354,7 @@ async function handleForm(request, env) {
 // Each page gets a fresh nonce so Cloudflare's own bot-detection script (Bot Fight
 // Mode injects it inline) keeps working: Cloudflare copies the nonce onto it.
 // CSP_MODE 'report' = log violations only; 'enforce' = block them.
-const CSP_MODE = 'report';
+const CSP_MODE = 'enforce';
 function cspFor(nonce) {
   return [
     "default-src 'self'",
