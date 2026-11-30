@@ -238,7 +238,7 @@ async function handleForm(request, env) {
     return new Response('Method Not Allowed', { status: 405, headers: { Allow: 'POST', ...SECURITY_HEADERS } });
   }
 
-  // Only accept posts coming from this site's own pages (same rule as the Vercel version).
+  // Only accept posts coming from this site's own pages.
   const host = new URL(request.url).host.toLowerCase();
   const o = request.headers.get('origin');
   const origin = o && o !== 'null' ? o : request.headers.get('referer');

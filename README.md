@@ -1,102 +1,77 @@
 # TecheVision Website
 
-The official website for **TecheVision** — IT consulting services. This is a plain, static
-HTML/CSS/JS site (no build step, no framework), hosted on **Vercel** (auto-deploys from this GitHub repo) with the custom
-domain **techevision.com**.
-
-It replaces the old GoDaddy Website Builder site so the content is fully owned and editable here.
+The official website for **TecheVision**, an IT consulting firm. It's a plain, static HTML/CSS/JS
+site (no framework), hosted on **Cloudflare Workers** with the custom domain **techevision.com**.
+Every push to `main` deploys automatically.
 
 ## Structure
 
 ```
 .
-├── index.html        # Home
-├── services.html     # Services
-├── clients.html      # Clients
-├── contact.html      # Contact (form + hours)
-├── faqs.html         # FAQ's
-├── jobs.html         # Careers (job openings + apply form)
-├── api/contact.js    # Form handler (emails submissions via Zoho SMTP)
-├── css/styles.css    # All styling (colors are CSS variables at the top)
-├── js/main.js        # Mobile menu + auto footer year
-├── vercel.json       # Vercel config: clean URLs + security headers
-└── .nojekyll         # Tells GitHub Pages to serve files as-is
+├── *.html              # Pages: index, services, the 6 service pages, clients, learn, jobs, contact, faqs, privacy...
+├── css/styles.css      # All styling (colors are CSS variables at the top)
+├── js/main.js          # Menu, footer year, form handling + Cloudflare Turnstile
+├── js/jobs.js          # Jobs list (reads jobs.json)
+├── jobs.json           # Open roles (edit via admin.html, then rerun build-job-schema.py)
+├── src/worker.js       # Form handler for /api/contact (emails submissions via Zoho SMTP)
+├── wrangler.jsonc      # Cloudflare Worker settings
+├── cloudflare-build.sh # Copies only the public files into dist/ before each deploy
+├── _headers            # Security headers (+ noindex for sitemap.xml and *.workers.dev)
+└── _redirects          # /careers -> /jobs and /page.html -> /page (permanent)
 ```
 
 ## Edit the site
 
 Open any `.html` file and edit the text directly. To change brand colors site-wide,
-edit the variables at the top of `css/styles.css` (e.g. `--navy`, `--accent`).
+edit the variables at the top of `css/styles.css`.
 
 ### Preview locally
-Just double-click `index.html` to open it in your browser. (Optional: run a local server
-with `python -m http.server` and visit `http://localhost:8000`.)
+`npm install`, then `npx wrangler dev` and open http://localhost:8787 (forms need test values in a
+git-ignored `.dev.vars` file). For a quick look without the forms, just open `index.html`.
 
 ## Publishing changes
 
 ```bash
 git add .
 git commit -m "Describe your change"
-git push
+git push            # to main = live within about a minute
 ```
 
-Vercel redeploys automatically within ~1 minute of each push.
+Pushes to other branches build preview versions only; `main` is production.
 
 ## Forms
 
-The contact form (`contact.html`) and the job-application form (`jobs.html`) post to our own
-serverless function, **`api/contact.js`**, which emails each submission to
-`contact@techevision.com` through **Zoho SMTP**, signed in as the contact@ mailbox itself
-(so the mail passes SPF/DKIM/DMARC). The visitor's address is set as Reply-To, so you can
-just hit Reply. On success the visitor lands on `/thanks`.
+The contact form (`contact.html`) and the job-application form (`jobs.html`) post to
+`/api/contact`, handled by **`src/worker.js`**. It emails each submission to
+`contact@techevision.com` through **Zoho SMTP** (port 465), signed in as the contact@ mailbox
+itself, so the mail passes SPF/DKIM/DMARC. The visitor's address is the Reply-To. On success the
+visitor lands on `/thanks`.
 
-It needs two environment variables in Vercel (Project → Settings → Environment Variables,
-for **Production** and **Preview**):
+Spam protection: Cloudflare Turnstile (action and hostname checked), a hidden honeypot field, a
+3 s–24 h load-time stamp, a same-site Origin/Referer check, a Workers rate limit, and a block on
+sender addresses at our own domain (bots fake "elana@techevision.com", so test with a
+non-company address). Blocked submissions log `[contact] blocked: <reason>` in the Worker's logs.
 
-| Name | Value |
+To add a new form: give it `action="/api/contact"`, `method="POST"`, `data-tv-form`, a
+`.cf-turnstile` box with a `data-action`, and add it to the `FORMS` list in `src/worker.js`.
+
+## Cloudflare settings
+
+| Setting | Value |
 |---|---|
-| `SMTP_USER` | `contact@techevision.com` |
-| `SMTP_PASS` | a Zoho **app-specific password** for contact@ (not the login password) |
-
-> If you ever reset the contact@ password or revoke that app password in Zoho, the forms stop
-> sending — create a new app password and update `SMTP_PASS` in Vercel, then redeploy.
-
-Spam protection: a hidden "honeypot" field, a required load-time stamp (3 s minimum, 24 h
-maximum), a required same-site Origin/Referer, a block on sender addresses at our own domain
-(spam bots fake e.g. "elana@techevision.com", so test the form with a non-company address) and
-a per-visitor rate limit. Blocked submissions log `[contact] blocked: <reason>` in Vercel. To add a new form, give it `action="/api/contact"`, `method="POST"`,
-`data-tv-form`, and add its fields to the `FORMS` list in `api/contact.js`.
-
-## Hosting & domain
-
-- **Hosting:** Vercel (automatic HTTPS). Vercel is connected to this GitHub repo
-  and redeploys on every `git push`. Behavior is configured in `vercel.json`
-  (clean URLs + security headers).
-- **Domain:** `techevision.com` stays registered at GoDaddy; the domain is added and
-  verified in the Vercel dashboard (Project → Settings → Domains), with GoDaddy DNS pointing
-  to Vercel. (The old GitHub Pages `CNAME` file was removed on purpose — Vercel doesn't use it.)
-
-## Cloudflare Workers (moving off Vercel)
-
-The site runs on **Cloudflare Workers with static assets** (Cloudflare's current platform; Pages is
-no longer used). Which host visitors reach is decided only by DNS for `techevision.com`. Once DNS
-points at Cloudflare and the site is confirmed working, the Vercel project can be deleted along
-with `api/`, `vercel.json` and `.vercelignore`.
-
-| Cloudflare setting | Value |
-|---|---|
-| Worker name | `techevision-site` (Workers Builds, connected to this repo) |
-| Build / deploy | Deploy command `npx wrangler deploy` (it runs `cloudflare-build.sh` first, see `wrangler.jsonc`) |
+| Worker | `techevision-site` (Workers Builds, connected to this repo, production branch `main`) |
+| Deploy command | `npx wrangler deploy` (runs `cloudflare-build.sh` first) |
 | Variables | `SMTP_USER` = contact@techevision.com (in `wrangler.jsonc`) |
 | Secrets | `SMTP_PASS` = Zoho app password, `TURNSTILE_SECRET` = Turnstile secret key |
-| Custom domains | `techevision.com`, `www.techevision.com` (www redirects to techevision.com) |
+| Custom domains | `techevision.com`, `www.techevision.com` (a Redirect Rule sends www → techevision.com) |
+| Turnstile site key | `TURNSTILE_SITEKEY` in `js/main.js` |
 
-- `wrangler.jsonc`: Worker settings. Static files come from `dist/`; the script runs only for `/api/*`.
-- `cloudflare-build.sh`: copies only public files into `dist/`, so README, package files and code are never published.
-- `src/worker.js`: the form handler: origin check, honeypot, 3 s–24 h timestamp, Cloudflare Turnstile,
-  rate limit (Workers Rate Limiting binding), own-domain sender block; sends via Zoho SMTP on port 465.
-- Turnstile site key (public) is `TURNSTILE_SITEKEY` in `js/main.js`; the widget's hostnames must include
-  `techevision.com` and the `*.workers.dev` test address.
-- `_headers` / `_redirects`: the Cloudflare equivalents of `vercel.json`. The `*.workers.dev` address is `noindex`.
-- Form emails sent from the `*.workers.dev` test address have subjects starting with `[Cloudflare TEST]`.
-- Local testing: `npm install`, put test values in `.dev.vars` (git-ignored), then `npx wrangler dev`.
+> If you reset the contact@ password or revoke its app password in Zoho, the forms stop sending:
+> create a new app password and update the `SMTP_PASS` secret in Cloudflare.
+
+## Domain & DNS
+
+- `techevision.com` is registered at GoDaddy; DNS is hosted at **Cloudflare** (nameservers
+  `bella.ns.cloudflare.com`, `rocco.ns.cloudflare.com`).
+- Email is **Zoho Mail** (MX, SPF, DKIM `zmail._domainkey`, DMARC records in Cloudflare DNS).
+- Google Search Console is verified with a meta tag in `index.html`.

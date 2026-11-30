@@ -1,13 +1,7 @@
 {
   "name": "techevision-site",
   "private": true,
-  "description": "Static site on Cloudflare Workers; src/worker.js handles the forms. api/ + nodemailer are the old Vercel form handler, kept until Vercel is switched off.",
-  "engines": {
-    "node": "24.x"
-  },
-  "dependencies": {
-    "nodemailer": "10.3.1"
-  },
+  "description": "TecheVision website: static site on Cloudflare Workers; src/worker.js handles the contact and job-application forms.",
   "devDependencies": {
     "wrangler": "4.169.0"
   },
