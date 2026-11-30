@@ -15,7 +15,7 @@
     "binding": "ASSETS",
     "html_handling": "auto-trailing-slash",   // /faqs serves faqs.html
     "not_found_handling": "404-page",         // unknown URLs get 404.html
-    "run_worker_first": ["/api/*"]            // only the form endpoint runs the script
+    "run_worker_first": ["/*", "!/css/*", "!/js/*", "!/assets/*"]  // pages go through the script (CSP header); css/js/images are served directly
   },
 
   "vars": {

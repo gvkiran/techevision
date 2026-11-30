@@ -69,6 +69,14 @@ To add a new form: give it `action="/api/contact"`, `method="POST"`, `data-tv-fo
 > If you reset the contact@ password or revoke its app password in Zoho, the forms stop sending:
 > create a new app password and update the `SMTP_PASS` secret in Cloudflare.
 
+## Security
+
+- **Content-Security-Policy:** `src/worker.js` adds it to every HTML page with a fresh nonce, so browsers only run
+  scripts from this site, Cloudflare (Turnstile, bot detection, analytics beacon) and Google Analytics. Pages must not
+  contain inline `<script>` code: put scripts in `js/` files. If you add a new outside service (a widget, a font host,
+  an embed), add its host to `cspFor()` or the browser will block it. `CSP_MODE` switches between report-only and enforce.
+- Cloudflare: Always Use HTTPS, minimum TLS 1.2, Bot Fight Mode, Certificate Transparency alerts, DNSSEC.
+
 ## Domain & DNS
 
 - `techevision.com` is registered at GoDaddy; DNS is hosted at **Cloudflare** (nameservers

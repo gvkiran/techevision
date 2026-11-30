@@ -348,11 +348,45 @@ async function handleForm(request, env) {
 
 // ---------- Worker entry point ----------
 
+// ---------------------------------------------------------------------------
+// Content-Security-Policy for HTML pages.
+// The browser only runs scripts from this site and the few services listed here.
+// Each page gets a fresh nonce so Cloudflare's own bot-detection script (Bot Fight
+// Mode injects it inline) keeps working: Cloudflare copies the nonce onto it.
+// CSP_MODE 'report' = log violations only; 'enforce' = block them.
+const CSP_MODE = 'report';
+function cspFor(nonce) {
+  return [
+    "default-src 'self'",
+    "script-src 'self' 'nonce-" + nonce + "' https://challenges.cloudflare.com https://www.googletagmanager.com https://static.cloudflareinsights.com",
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+    "font-src 'self' https://fonts.gstatic.com",
+    "img-src 'self' data: https://*.google-analytics.com https://*.googletagmanager.com",
+    "connect-src 'self' https://*.google-analytics.com https://*.analytics.google.com https://*.googletagmanager.com https://cloudflareinsights.com",
+    "frame-src https://challenges.cloudflare.com https://www.google.com",
+    "worker-src 'self' blob:",
+    "form-action 'self'",
+    "frame-ancestors 'self'",
+    "base-uri 'self'",
+    "object-src 'none'",
+    "upgrade-insecure-requests",
+  ].join('; ');
+}
+function withCsp(response) {
+  const type = response.headers.get('Content-Type') || '';
+  if (!type.includes('text/html')) return response;
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  const nonce = btoa(String.fromCharCode(...bytes));
+  const out = new Response(response.body, response);
+  out.headers.set(CSP_MODE === 'enforce' ? 'Content-Security-Policy' : 'Content-Security-Policy-Report-Only', cspFor(nonce));
+  return out;
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-    if (url.pathname === '/api/contact') return handleForm(request, env);
-    // Anything else under /api/ is not an endpoint: let the static site answer (404 page).
-    return env.ASSETS.fetch(request);
+    if (url.pathname === '/api/contact') return withCsp(await handleForm(request, env));
+    // Everything else is the static site (pages, redirects, 404 page), plus the CSP header on HTML.
+    return withCsp(await env.ASSETS.fetch(request));
   },
 };
